@@ -28,7 +28,7 @@ class DebugModuleFiber() extends Area{
   )
 
   val dmp = DebugModuleParameter(
-    version = 0,
+    version = DebugModuleParameter.specVersion1_0,
     harts = 0,
     progBufSize = 2,
     datacount = 0,
@@ -39,7 +39,9 @@ class DebugModuleFiber() extends Area{
   val cmCd = ClockDomain.current
   val debugBuses = ArrayBuffer[DebugBus]()
   val thread = Fiber build new Area{
-    dmp.version = p.version + 1;
+    // dmstatus.version is the Debug Module claim (Debug Spec 1.0 only).
+    // p.version is dtmcs.version and stays 1.
+    dmp.version = DebugModuleParameter.specVersion1_0;
     dmp.harts = harts.size;
     dmp.datacount = harts.map(_.getXlen()).max/32;
     dmp.hartsConfig = List(DebugModuleCpuConfig(
@@ -110,6 +112,23 @@ class DebugModuleFiber() extends Area{
     }
   }
 
+  // SWD transport  — do not combine with withJtagTap()/withJtagInstruction().
+  // driving more than one DTM at a time is unsupported.
+  def withSwdTransport(dpidr : BigInt = BigInt("0BA11AAB", 16),
+                       apIdr : BigInt = BigInt("74726976", 16)) = {
+    val db = DebugBus(p.addressWidth); debugBuses += db
+    Fiber build new Area {
+      val logic = DebugTransportModuleSwd(
+        p = p,
+        debugCd = cmCd,
+        dpidr = dpidr,
+        apIdr = apIdr
+      )
+      db <> logic.io.bus
+      val swd = logic.io.swd.toIo
+    }
+  }
+
   def makeSysbusTilelink() = new Area{
     val dmNode = spinal.lib.bus.tilelink.fabric.Node.master()
 
@@ -151,7 +170,7 @@ class DebugModuleFiber() extends Area{
       d.ready := True
       sb.rsp.valid := d.valid
       sb.rsp.data := d.data
-      sb.rsp.error := False
+      sb.rsp.error := d.denied || d.corrupt
     }
   }
 }
